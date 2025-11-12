@@ -1,0 +1,243 @@
+{% extends "alerts/base.html" %}
+{% load static %}
+{% block title %}Analytics — Smart Disaster Alert System{% endblock %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.min.css">
+<style>
+  body[data-theme="dark"] {
+    background: #0f172a;
+    color: #f8fafc;
+  }
+
+  .analytics-container {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    margin-top: 20px;
+  }
+
+  .analytics-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .analytics-header h2 {
+    margin: 0;
+    font-weight: 700;
+  }
+
+  .filters {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .filters select, .filters button {
+    padding: 8px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+
+  body[data-theme="dark"] .filters select,
+  body[data-theme="dark"] .filters button {
+    background: #1e293b;
+    color: #f8fafc;
+    border-color: #334155;
+  }
+
+  .chart-card {
+    background: #fff;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+    transition: transform 0.2s ease, box-shadow 0.3s ease;
+  }
+
+  body[data-theme="dark"] .chart-card {
+    background: #1e293b;
+    box-shadow: 0 10px 25px rgba(255,255,255,0.05);
+  }
+
+  .chart-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.12);
+  }
+
+  .chart-card h3 {
+    font-size: 1.2rem;
+    margin-bottom: 16px;
+    color: #0f172a;
+  }
+
+  body[data-theme="dark"] .chart-card h3 {
+    color: #f8fafc;
+  }
+
+  canvas {
+    width: 100% !important;
+    height: 320px !important;
+  }
+
+  .fade-in {
+    animation: fadeIn 0.8s ease;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(15px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-card fade-in">
+  <div class="analytics-header">
+    <h2>📈 Disaster Analytics Dashboard</h2>
+    <div class="filters">
+      <label for="days">Time Range:</label>
+      <select id="days">
+        <option value="7">Last 7 days</option>
+        <option value="14" selected>Last 14 days</option>
+        <option value="30">Last 30 days</option>
+      </select>
+      <button id="refreshBtn">🔄 Refresh</button>
+    </div>
+  </div>
+</div>
+
+<div class="analytics-container fade-in">
+  <div class="chart-card">
+    <h3>📅 Alerts per Day</h3>
+    <canvas id="alertsByDayChart"></canvas>
+  </div>
+
+  <div class="chart-card">
+    <h3>🚨 Alerts by Severity</h3>
+    <canvas id="alertsByLevelChart"></canvas>
+  </div>
+
+  <div class="chart-card">
+    <h3>🧍‍♀️ Citizen Reports per Day</h3>
+    <canvas id="reportsByDayChart"></canvas>
+  </div>
+
+  <div class="chart-card">
+    <h3>🏥 Resources by Type</h3>
+    <canvas id="resourcesByTypeChart"></canvas>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+  const daysSelect = document.getElementById('days');
+  const refreshBtn = document.getElementById('refreshBtn');
+
+  const chartOptions = {
+    responsive: true,
+    plugins: {
+      legend: { position: 'bottom' },
+      tooltip: { backgroundColor: '#0f172a', titleColor: '#fff', bodyColor: '#fff' }
+    },
+    scales: {
+      x: { ticks: { color: '#475569' }, grid: { color: 'rgba(71,85,105,0.1)' }},
+      y: { ticks: { color: '#475569' }, grid: { color: 'rgba(71,85,105,0.1)' }}
+    }
+  };
+
+  let alertsByDayChart, alertsByLevelChart, reportsByDayChart, resourcesByTypeChart;
+
+  async function loadChartData() {
+    const days = daysSelect.value;
+
+    const [alertsByDay, alertsByLevel, reportsByDay, resourcesByType] = await Promise.all([
+      fetch(`/api/analytics/alerts_by_day/?days=${days}`).then(r=>r.json()),
+      fetch(`/api/analytics/alerts_by_level/`).then(r=>r.json()),
+      fetch(`/api/analytics/reports_by_day/?days=${days}`).then(r=>r.json()),
+      fetch(`/api/analytics/resources_by_type/`).then(r=>r.json()),
+    ]);
+
+    const ctx1 = document.getElementById('alertsByDayChart');
+    const ctx2 = document.getElementById('alertsByLevelChart');
+    const ctx3 = document.getElementById('reportsByDayChart');
+    const ctx4 = document.getElementById('resourcesByTypeChart');
+
+    if (alertsByDayChart) alertsByDayChart.destroy();
+    if (alertsByLevelChart) alertsByLevelChart.destroy();
+    if (reportsByDayChart) reportsByDayChart.destroy();
+    if (resourcesByTypeChart) resourcesByTypeChart.destroy();
+
+    alertsByDayChart = new Chart(ctx1, {
+      type: 'line',
+      data: {
+        labels: alertsByDay.labels,
+        datasets: [{
+          label: 'Alerts',
+          data: alertsByDay.data,
+          borderColor: '#3b82f6',
+          backgroundColor: 'rgba(59,130,246,0.3)',
+          tension: 0.3,
+          fill: true
+        }]
+      },
+      options: chartOptions
+    });
+
+    alertsByLevelChart = new Chart(ctx2, {
+      type: 'doughnut',
+      data: {
+        labels: alertsByLevel.labels.map(l => l.toUpperCase()),
+        datasets: [{
+          label: 'Alerts by Level',
+          data: alertsByLevel.data,
+          backgroundColor: ['#22c55e', '#f59e0b', '#ef4444']
+        }]
+      },
+      options: { plugins: { legend: { position: 'bottom' } } }
+    });
+
+    reportsByDayChart = new Chart(ctx3, {
+      type: 'bar',
+      data: {
+        labels: reportsByDay.labels,
+        datasets: [{
+          label: 'Reports',
+          data: reportsByDay.data,
+          backgroundColor: '#10b981'
+        }]
+      },
+      options: chartOptions
+    });
+
+    resourcesByTypeChart = new Chart(ctx4, {
+      type: 'pie',
+      data: {
+        labels: resourcesByType.labels,
+        datasets: [{
+          label: 'Resources',
+          data: resourcesByType.data,
+          backgroundColor: ['#6366f1', '#ec4899', '#14b8a6', '#f97316', '#a855f7']
+        }]
+      },
+      options: { plugins: { legend: { position: 'bottom' } } }
+    });
+  }
+
+  refreshBtn.addEventListener('click', () => {
+    refreshBtn.innerText = '⏳ Loading...';
+    loadChartData().then(() => {
+      refreshBtn.innerText = '🔄 Refresh';
+    });
+  });
+
+  loadChartData();
+</script>
+{% endblock %}

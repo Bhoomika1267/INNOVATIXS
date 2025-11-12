@@ -1,0 +1,19 @@
+{% extends "alerts/base.html" %}
+{% block title %}Login — Community Resilience{% endblock %}
+{% block content %}
+<div class="container-card" style="max-width:480px;margin:24px auto">
+  <h2>Sign in</h2>
+  <p class="muted">Enter your username and password to access the admin/demo features.</p>
+  <form method="post">
+    {% csrf_token %}
+    <label class="small-muted">Username</label>
+    <input type="text" name="username" required style="width:100%;padding:10px;border-radius:8px;border:1px solid #e6eef8;margin:8px 0">
+    <label class="small-muted">Password</label>
+    <input type="password" name="password" required style="width:100%;padding:10px;border-radius:8px;border:1px solid #e6eef8;margin:8px 0">
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" type="submit">Login</button>
+      <a class="btn-ghost" href="/">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,434 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Community Resilience Network — Dashboard</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="{% static 'alerts/css/style.css' %}" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <h1>Community Resilience Network</h1>
+        <p class="tagline">Real-time alerts • Volunteer missions • Credibility scoring</p>
+      </div>
+
+      <div class="header-controls">
+        <div class="small-links">
+          <a href="{% url 'analytics' %}">Analytics</a>
+          <a href="/admin/">Admin</a>
+        </div>
+        <div class="action-row">
+          <button id="themeToggle" class="icon-btn" aria-label="Toggle theme">🌙</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Filter row -->
+    <section class="filter-bar panel">
+      <div class="filter-left">
+        <input id="globalSearch" placeholder="Search alerts, messages, sources..." aria-label="Search" />
+        <select id="levelFilter" aria-label="Filter by level">
+          <option value="">All levels</option>
+          <option value="crit">Critical</option>
+          <option value="warn">Warning</option>
+          <option value="info">Info</option>
+        </select>
+        <select id="sourceFilter" aria-label="Filter by source">
+          <option value="">All sources</option>
+          <option value="manual">Manual</option>
+          <option value="openweather">OpenWeather</option>
+          <option value="social">Social</option>
+          <option value="satellite">Satellite</option>
+        </select>
+        <select id="daysFilter" aria-label="Time range">
+          <option value="1">24h</option>
+          <option value="7">7 days</option>
+          <option value="14" selected>14 days</option>
+          <option value="30">30 days</option>
+        </select>
+      </div>
+
+      <div class="filter-right">
+        <button id="refreshBtn" class="btn">Refresh</button>
+        <button id="fitBtn" class="btn-ghost">Fit markers</button>
+        <button id="exportCsv" class="btn-ghost">Export CSV</button>
+      </div>
+    </section>
+
+    <!-- Grid: map + sidebar -->
+    <section class="dashboard-grid">
+      <div class="panel map-panel">
+        <div id="map" class="map" aria-hidden="false"></div>
+
+        <div class="map-toolbar">
+          <button id="locateBtn" class="icon-btn" title="Center on my location">📍</button>
+          <button id="heatToggle" class="icon-btn" title="Toggle heatmap">🔥</button>
+        </div>
+
+        <div class="map-legend panel">
+          <div class="legend-row">
+            <div><span class="legend-swatch info"></span>Info</div>
+            <div><span class="legend-swatch warn"></span>Warn</div>
+            <div><span class="legend-swatch crit"></span>Critical</div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side-panel">
+        <div class="panel stats-panel">
+          <div class="stats-grid">
+            <div class="stat">
+              <div class="stat-num" id="totalAlerts">0</div>
+              <div class="stat-label">Total alerts</div>
+            </div>
+            <div class="stat">
+              <div class="stat-num" id="verifiedReports">0</div>
+              <div class="stat-label">Verified reports</div>
+            </div>
+            <div class="stat">
+              <div class="stat-num" id="activeMissions">0</div>
+              <div class="stat-label">Active missions</div>
+            </div>
+          </div>
+
+          <div class="mini-charts">
+            <canvas id="levelChart" height="120"></canvas>
+            <canvas id="trendChart" height="120"></canvas>
+          </div>
+        </div>
+
+        <div class="panel list-panel">
+          <div class="list-header">
+            <h3>Recent reports</h3>
+            <div class="list-controls">
+              <button id="prevPage" class="btn-ghost small">‹</button>
+              <button id="nextPage" class="btn-ghost small">›</button>
+            </div>
+          </div>
+          <div id="reportsList" class="reports-list" role="list" aria-live="polite"></div>
+        </div>
+
+        <div class="panel quick-actions">
+          <h3>Quick actions</h3>
+          <div class="action-row">
+            <button id="createDemo" class="btn">Insert demo report</button>
+            <button id="clearDemo" class="btn-ghost">Clear demo</button>
+          </div>
+          <p class="muted small">Use quick actions during the demo to generate incidents and show flows.</p>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Modal -->
+  <div id="alertModal" class="modal" aria-hidden="true" role="dialog" aria-labelledby="modalTitle">
+    <div class="modal-content">
+      <button id="modalClose" class="modal-close" aria-label="Close">✖</button>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <div class="container">© Community Resilience • SDG 3 • SDG 11 • SDG 13</div>
+  </footer>
+
+  <!-- libs -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster-src.js"></script>
+  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+
+  <!-- Dashboard JS (self-contained & robust) -->
+  <script>
+  (function(){
+    /* ---------- helpers ---------- */
+    const $ = id => document.getElementById(id);
+    const CSRF = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+
+    function debounce(fn, ms=300){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a), ms) } }
+    function showToast(msg, t=3500){ const el=$('toast'); el.innerText=msg; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'), t); }
+
+    // state
+    let alertsCache = [];
+    let currentPage = 0;
+    const PAGE_SIZE = 8;
+    let markersLayer, clusterGroup, heatLayer, heatOn=false;
+
+    /* ---------- Map init ---------- */
+    if(!window.L){ console.error('Leaflet not loaded'); }
+    const map = L.map('map', { preferCanvas: true }).setView([20.5937,78.9629], 5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+    // marker clustering
+    clusterGroup = L.markerClusterGroup({
+      chunkedLoading:true,
+      iconCreateFunction: function(cluster){
+        const n = cluster.getChildCount();
+        return L.divIcon({ html: '<div class="cluster-count">'+n+'</div>', className:'custom-cluster', iconSize: L.point(40,40) });
+      }
+    });
+    map.addLayer(clusterGroup);
+    markersLayer = L.layerGroup();
+
+    /* ---------- Small charts ---------- */
+    const levelCtx = $('levelChart').getContext('2d');
+    const trendCtx = $('trendChart').getContext('2d');
+    let levelChart = null, trendChart = null;
+
+    function drawLevelChart(counts){
+      if(levelChart) levelChart.destroy();
+      levelChart = new Chart(levelCtx, {
+        type:'doughnut',
+        data:{ labels:['Info','Warn','Crit'], datasets:[{ data:[counts.info||0,counts.warn||0,counts.crit||0], backgroundColor:['#5bc0de','#f0ad4e','#d9534f'] }]},
+        options:{ plugins:{legend:{position:'bottom'}}}
+      });
+    }
+    function drawTrendChart(labels,data){
+      if(trendChart) trendChart.destroy();
+      trendChart = new Chart(trendCtx, {
+        type:'line', data:{ labels, datasets:[{ label:'Alerts', data, borderColor:'#0077cc', backgroundColor:'rgba(0,119,204,0.08)', fill:true, tension:0.25 }]},
+        options:{ plugins:{legend:{display:false}}, scales:{x:{ticks:{maxRotation:0}}}}
+      });
+    }
+
+    /* ---------- Render helpers ---------- */
+    function clearMarkers(){
+      clusterGroup.clearLayers();
+    }
+
+    function addMarkerForAlert(a){
+      const color = a.level === 'crit' ? '#d9534f' : (a.level === 'warn' ? '#f0ad4e' : '#5bc0de');
+      const marker = L.circleMarker([a.lat,a.lon], { radius:7, color, fillColor:color, fillOpacity:0.9, weight:1 });
+      marker.bindPopup(`<strong>${a.title||'Alert'}</strong><p class="muted">${a.source||''}</p><p>${a.message||a.description||''}</p>`);
+      marker.on('click', ()=> openAlertModal(a));
+      clusterGroup.addLayer(marker);
+    }
+
+    function renderMarkers(list){
+      clearMarkers();
+      list.forEach(addMarkerForAlert);
+      if(heatLayer) map.removeLayer(heatLayer);
+      if(heatOn && list.length){
+        const heatPts = list.map(x=>[x.lat,x.lon, x.level === 'crit' ? 0.9 : 0.35]);
+        heatLayer = L.heatLayer(heatPts, {radius:25, blur:18}).addTo(map);
+      }
+    }
+
+    function updateStats(list){
+      $('totalAlerts').innerText = list.length;
+      $('verifiedReports').innerText = list.filter(a=> a.verified).length;
+      $('activeMissions').innerText = list.filter(a=> a.level==='crit').length;
+    }
+
+    /* ---------- Sidebar list & pagination ---------- */
+    function renderReportsList(page=0){
+      const start = page*PAGE_SIZE;
+      const items = alertsCache.slice(start, start+PAGE_SIZE);
+      const el = $('reportsList'); el.innerHTML = '';
+      items.forEach(a=>{
+        const div = document.createElement('div'); div.className='report-item';
+        div.innerHTML = `<div class="r-left">
+            <div class="r-title">${a.title || (a.message||'Untitled')}</div>
+            <div class="r-meta muted">${(a.source||'') } • ${new Date(a.created_at).toLocaleString()}</div>
+          </div>
+          <div class="r-right">
+            <div class="r-score">${Math.round((a.credibility_score||0)*100)}%</div>
+            <button class="btn-ghost small" onclick='(function(){ window.app.openModal(${a.id}); })()'>View</button>
+          </div>`;
+        el.appendChild(div);
+      });
+    }
+
+    /* ---------- Modal ---------- */
+    function openAlertModalById(id){
+      const a = alertsCache.find(x=> x.id === id);
+      if(!a) return;
+      openAlertModal(a);
+    }
+    function openAlertModal(a){
+      const modal = $('alertModal'); const body = $('modalBody');
+      body.innerHTML = `<h2 id="modalTitle">${a.title||'Alert'}</h2>
+        <p class="muted">${a.source || '—'} • ${a.level.toUpperCase()}</p>
+        <p>${a.description || a.message || ''}</p>
+        <p><strong>Credibility:</strong> ${(a.credibility_score||0)*100}%</p>
+        <p><strong>Coords:</strong> ${a.lat}, ${a.lon}</p>
+        <div class="modal-actions">
+          <button class="btn" onclick="window.app.createMission(${a.id})">Create mission</button>
+          <button class="btn-ghost" onclick="window.app.verifyReport(${a.id})">Mark verified</button>
+          <button class="btn-ghost" onclick="window.app.flyTo(${a.lat},${a.lon})">Navigate</button>
+        </div>`;
+      modal.setAttribute('aria-hidden','false'); modal.classList.add('open');
+    }
+    $('modalClose').addEventListener('click', ()=>{ $('alertModal').classList.remove('open'); $('alertModal').setAttribute('aria-hidden','true'); });
+
+    /* ---------- Backend API interactions ---------- */
+    async function fetchAlerts(params = {}){
+      const qs = new URLSearchParams(params).toString();
+      const url = '/api/alerts/' + (qs ? '?'+qs : '');
+      try {
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('API: '+res.status);
+        return await res.json();
+      } catch(err){
+        console.warn('fetchAlerts failed', err);
+        return null;
+      }
+    }
+
+    async function refresh(){
+      const params = {};
+      const lvl = $('levelFilter').value; if(lvl) params.level = lvl;
+      const src = $('sourceFilter').value; if(src) params.source = src;
+      const q = $('globalSearch').value.trim(); if(q) params.q = q;
+      const days = $('daysFilter').value; if(days) params.days = days;
+
+      const got = await fetchAlerts(params);
+      if(Array.isArray(got)){
+        alertsCache = got;
+      } else {
+        // fallback: keep existing or build small demos
+        if(!alertsCache.length){
+          alertsCache = buildFallbackData();
+        }
+      }
+
+      // sort newest first
+      alertsCache.sort((a,b)=> new Date(b.created_at) - new Date(a.created_at));
+      renderMarkers(alertsCache);
+      updateStats(alertsCache);
+      renderReportsList(currentPage);
+      updateCharts();
+    }
+
+    /* ---------- Small charts update ---------- */
+    function updateCharts(){
+      const counts = {info:0,warn:0,crit:0};
+      const byDay = {};
+      alertsCache.forEach(a=>{
+        counts[a.level] = (counts[a.level]||0) + 1;
+        const d = new Date(a.created_at).toISOString().slice(0,10);
+        byDay[d] = (byDay[d]||0) + 1;
+      });
+      drawLevelChart(counts);
+      // last N days
+      const days = parseInt($('daysFilter').value||14);
+      const labels = [];
+      const data = [];
+      for(let i=days-1;i>=0;i--){
+        const dt = new Date(); dt.setDate(dt.getDate()-i);
+        const key = dt.toISOString().slice(0,10);
+        labels.push(new Date(key).toLocaleDateString());
+        data.push(byDay[key]||0);
+      }
+      drawTrendChart(labels,data);
+    }
+
+    /* ---------- Demo / fallback data ---------- */
+    function buildFallbackData(n=12){
+      const arr=[];
+      for(let i=0;i<n;i++){
+        const lat = 12.97 + (Math.random()-0.5)*0.4;
+        const lon = 77.59 + (Math.random()-0.5)*0.4;
+        const lev = ['info','warn','crit'][Math.floor(Math.random()*3)];
+        arr.push({ id: 'local'+i, title: 'Demo '+(i+1), message: 'Demo incident', lat, lon, level:lev, source:'manual', credibility_score: Math.random().toFixed(2), created_at: new Date(Date.now()-i*3600*1000).toISOString(), verified: false });
+      }
+      return arr;
+    }
+
+    /* ---------- Actions: create mission, verify ---------- */
+    async function createMission(reportId){
+      try {
+        const res = await fetch('/api/create_mission/', { method:'POST', headers:{ 'Content-Type':'application/json','X-CSRFToken':CSRF }, body: JSON.stringify({ report_id: reportId, title:'Respond to report' })});
+        if(res.ok){ showToast('Mission created'); refresh(); } else { showToast('Create mission failed'); }
+      } catch(e){ showToast('Network error'); }
+    }
+
+    async function verifyReport(reportId){
+      try {
+        const res = await fetch('/api/verify_report/', { method:'POST', headers:{ 'Content-Type':'application/json','X-CSRFToken':CSRF }, body: JSON.stringify({ report_id: reportId, user_id:1, verified:true })});
+        if(res.ok){ showToast('Report verified'); refresh(); } else { showToast('Verify failed'); }
+      } catch(e){ showToast('Network error'); }
+    }
+
+    /* ---------- CSV export ---------- */
+    function exportCSV(){
+      if(!alertsCache.length){ showToast('No alerts'); return; }
+      const rows=[['id','title','message','level','source','lat','lon','created_at','cred']];
+      alertsCache.forEach(a => rows.push([a.id||'',''+(a.title||''),''+(a.message||a.description||''),a.level||'',''+(a.source||''),''+a.lat,''+a.lon,''+a.created_at,''+(a.credibility_score||'')]));
+      const csv = rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' }); const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'alerts_export.csv'; a.click(); URL.revokeObjectURL(url);
+    }
+
+    /* ---------- Map utilities ---------- */
+    function fitMarkers(){ if(clusterGroup.getLayers().length) map.fitBounds(clusterGroup.getBounds(), {padding:[40,40]}); }
+    function locateMe(){ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(pos=>{ map.flyTo([pos.coords.latitude,pos.coords.longitude],13); showToast('Centered to your location'); }, ()=> showToast('Could not get location')); else showToast('Geolocation not supported'); }
+    function toggleHeat(){ heatOn = !heatOn; refresh(); }
+
+    /* ---------- WebSocket live (optional) ---------- */
+    try {
+      const wsUrl = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + window.location.host + '/ws/alerts/';
+      const ws = new WebSocket(wsUrl);
+      ws.onopen = ()=> console.log('WS connected');
+      ws.onmessage = (e)=> {
+        try {
+          const data = JSON.parse(e.data);
+          // push to cache & refresh
+          alertsCache.unshift(data);
+          showToast('New alert: '+(data.title||data.message||''));
+          refresh();
+        } catch(err){ console.error('ws msg err', err); }
+      };
+      ws.onclose = ()=> console.log('WS closed');
+    } catch(e){ console.warn('WS init failed', e); }
+
+    /* ---------- Wire UI ---------- */
+    $('refreshBtn').addEventListener('click', () => { currentPage = 0; refresh(); });
+    $('fitBtn').addEventListener('click', fitMarkers);
+    $('locateBtn').addEventListener('click', locateMe);
+    $('heatToggle').addEventListener('click', ()=> { toggleHeat(); showToast('Heatmap ' + (heatOn ? 'on' : 'off')); });
+    $('exportCsv').addEventListener('click', exportCSV);
+    $('createDemo').addEventListener('click', async ()=>{
+      try {
+        const payload = { title:'Demo Flood '+Date.now(), message:'Demo incident', lat:12.97+(Math.random()-0.5)*0.2, lon:77.59+(Math.random()-0.5)*0.2, level:['info','warn','crit'][Math.floor(Math.random()*3)], source:'manual', credibility_score:0.6};
+        const r = await fetch('/api/alerts/', { method:'POST', headers:{ 'Content-Type':'application/json','X-CSRFToken':CSRF }, body: JSON.stringify(payload) });
+        if(r.ok){ showToast('Demo alert created'); refresh(); } else { showToast('Create via API failed — using local'); alertsCache.unshift(Object.assign({ id:'local'+Date.now(), created_at:new Date().toISOString() }, payload)); refresh(); }
+      } catch(e){ alertsCache.unshift(Object.assign({ id:'local'+Date.now(), created_at:new Date().toISOString() }, payload)); refresh(); }
+    });
+    $('clearDemo').addEventListener('click', ()=>{ alertsCache = []; clearMarkers(); renderReportsList(0); updateStats([]); showToast('Cleared local demo'); });
+
+    $('globalSearch').addEventListener('input', debounce(()=> { currentPage=0; refresh(); }, 500));
+    $('levelFilter').addEventListener('change', ()=>{ currentPage=0; refresh(); });
+    $('sourceFilter').addEventListener('change', ()=>{ currentPage=0; refresh(); });
+    $('daysFilter').addEventListener('change', ()=>{ currentPage=0; refresh(); });
+
+    $('prevPage').addEventListener('click', ()=> { if(currentPage>0){ currentPage--; renderReportsList(currentPage); }});
+    $('nextPage').addEventListener('click', ()=> { if((currentPage+1)*PAGE_SIZE < alertsCache.length){ currentPage++; renderReportsList(currentPage); }});
+
+    // expose small API to modal buttons
+    window.app = { openModal: openAlertModalById, createMission, verifyReport, flyTo: (lat,lon)=> map.flyTo([lat,lon],13) };
+
+    // init
+    refresh();
+
+    // theme persisted
+    const themeToggle = $('themeToggle');
+    function applyTheme(t){ document.documentElement.setAttribute('data-theme', t); themeToggle.innerText = t==='dark' ? '☀️' : '🌙'; localStorage.setItem('theme', t); }
+    themeToggle.addEventListener('click', ()=> applyTheme(document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark'));
+    (function initTheme(){ const t = localStorage.getItem('theme') || 'light'; applyTheme(t); })();
+
+  })();
+  </script>
+</body>
+</html>

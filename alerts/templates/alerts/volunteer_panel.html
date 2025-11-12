@@ -1,0 +1,21 @@
+{% extends "alerts/base.html" %}
+{% block content %}
+<h2>Volunteer Panel</h2>
+<div class="panel">
+  <p>List of volunteers and missions will appear here.</p>
+  <div id="volList"></div>
+</div>
+
+<script>
+async function loadVols(){
+  const r = await fetch('/api/volunteers/');
+  const data = await r.json();
+  const el = document.getElementById('volList'); el.innerHTML = '';
+  data.forEach(v => {
+    const d = document.createElement('div'); d.style.padding='8px 0'; d.innerHTML = `<strong>${v.user}</strong> · ${v.phone} · Points: ${v.points}`;
+    el.appendChild(d);
+  });
+}
+loadVols();
+</script>
+{% endblock %}
